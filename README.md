@@ -17,11 +17,11 @@ and Kokoro streaming TTS with barge-in (interrupt it mid-sentence by talking).
 ./funos indicator     # demo the on-screen listening pill + chimes
 ```
 
-> **Voice feedback:** dictation (Super+D) and push-to-talk chat now show a small
-> floating **listening pill** near your cursor — with a rising chime before the
-> mic opens, live captions while you speak, and a falling chime + ✓ result
-> card when you stop. Position follows the mouse; set `FUNOS_INDICATOR_POS`
-> to `center` or `top` to change it.
+> **Voice Shortcuts:**
+> - <kbd>Super</kbd> + <kbd>D</kbd>: **Dictation** — types transcribed speech directly into whatever app is focused.
+> - <kbd>Super</kbd> + <kbd>G</kbd>: **Voice Assistant (Gemma)** — one-shot trigger to ask a question, execute skills, or chat aloud.
+> 
+> Both triggers show a small floating **listening pill** near your cursor with rising/falling chimes and live captions. Position follows the mouse; set `FUNOS_INDICATOR_POS` to `center` or `top` to change it.
 
 > Port note: the web dashboard defaults to **8081** because Open WebUI occupies 8080.
 > Override with `./funos web <port>` or the `FUNOS_PORT` env var.
