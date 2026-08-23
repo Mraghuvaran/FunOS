@@ -239,15 +239,6 @@ def dictate():
             text = transcribe(audio)
 
         if text:
-            # Smart Polish & Dictate directly into focused app
-            try:
-                from smart_polish import smart_polish
-                polished = smart_polish(text)
-                if polished:
-                    text = polished
-            except Exception as e:
-                print(f"[dictation] Polish pass skipped: {e}", flush=True)
-
             if type_text(text):
                 # Falling chime + indicator finish
                 VoiceUI.stop(text)
