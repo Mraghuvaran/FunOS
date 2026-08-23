@@ -22,11 +22,12 @@ But adapted for a general-purpose personal assistant (not just translation) runn
 ```
 /home/tictac/Desktop/Projects/FunOS/
 ├── assistant.py          ← MAIN ENTRYPOINT — full voice assistant (v4.0 smart router)
+├── assistant_oneshot.py  ← Super+G global one-shot voice assistant trigger (chime + VAD + TTS)
 ├── voice_lib.py          ← VAD recording, streaming Kokoro TTS w/ barge-in, wake listener
-├── skills.py             ← 30 local instant skills (@skill registry; `python3 skills.py selftest`)
+├── skills.py             ← 31 local instant skills (@skill registry; `python3 skills.py selftest`)
 ├── server.py             ← Web backend: chat proxy w/ skill routing, stats, TTS, allowlist exec
 ├── index.html            ← Web dashboard UI (streaming chat, skills panel, tasks, TTS playback)
-├── dictationd.py         ← SIGUSR1-triggered dictation daemon (Moonshine streaming STT + ydotool)
+├── dictationd.py         ← Super+D / SIGUSR1-triggered dictation daemon (Moonshine/Whisper STT + ydotool)
 ├── dictate.py            ← Starts dictation daemon / triggers it
 ├── tray.py               ← GNOME AppIndicator tray icon
 ├── indicator.py          ← On-screen listening pill + start/end chimes (GTK3/X11 overlay)
@@ -50,15 +51,24 @@ But adapted for a general-purpose personal assistant (not just translation) runn
 
 ---
 
+## ⌨️ Global Shortcuts
+
+| Keybinding | Mode | Description |
+|---|---|---|
+| <kbd>Super</kbd> + <kbd>D</kbd> | **Voice Dictation** | Types 1:1 transcribed text directly into whichever app/textbox is focused. |
+| <kbd>Super</kbd> + <kbd>G</kbd> | **Voice Assistant (Gemma)** | One-shot voice query: listens, executes skills or queries Ollama, and speaks response aloud via Kokoro TTS. |
+
+---
+
 ## 🆕 v4.0 — Smart Router Pipeline
 
 `assistant.py` routes every utterance through `_handle_text()` in priority order:
 
 | # | Layer | Latency | Notes |
 |---|-------|---------|-------|
-| 1 | **Local skills** (`skills.match_and_run`) | ~ms | 30 offline skills: timers/reminders, weather, math (AST-safe), unit conversion, volume/media/brightness/DND/night-light, clipboard, wifi/IP, processes, kill app, dice/jokes/quotes, notes, battery, system status… |
+| 1 | **Local skills** (`skills.match_and_run`) | ~ms | 31 offline skills: timers/reminders, weather, math (AST-safe), unit conversion, volume/media/brightness/DND/night-light, clipboard, wifi/IP, processes, kill app, dice/jokes/quotes, surprise_me (trivia/shower thoughts), notes, battery, system status… |
 | 2 | **opencode delegation** | seconds–min | Say `opencode <task>` / `open code <task>` for agentic terminal work via OpenCode CLI |
-| 3 | **Ollama LLM + memory** | ~seconds | mem0 recall → LLM.chat (TASK_COMMANDS augmented) → speak → mem.save |
+| 3 | **Ollama LLM + memory** | ~seconds | mem0 recall → LLM.chat (witty personality prompt) → Kokoro neural TTS → mem.save |
 
 Voice I/O (v4.0):
 - **Mic**: `voice_lib.record_until_silence()` — adaptive energy VAD auto-stop (no more fixed 6s windows); used by push-to-talk AND wake-word command capture.
