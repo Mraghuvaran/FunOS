@@ -88,7 +88,8 @@ case "$cmd" in
         ;;
     dictate)
         require_venv
-        $PULSE_EXPORT exec "$PY" "$DIR/dictate.py"
+        export PULSE_SERVER=unix:/run/user/1000/pulse/native
+        exec "$PY" "$DIR/dictate.py"
         ;;
     indicator)
         # On-screen listening pill — demo/test the overlay without voice.
