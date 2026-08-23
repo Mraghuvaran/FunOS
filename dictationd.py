@@ -239,6 +239,25 @@ def dictate():
             text = transcribe(audio)
 
         if text:
+            # Check if user is asking a question/command or if no editor is focused
+            try:
+                from assistant_router import is_explicit_command_or_question, handle_conversational_response
+                if is_explicit_command_or_question(text):
+                    VoiceUI.stop(text)
+                    handle_conversational_response(text)
+                    return
+            except Exception as e:
+                print(f"[dictation] Router check error: {e}", flush=True)
+
+            # Otherwise: Standard Polish & Dictate into focused app
+            try:
+                from smart_polish import smart_polish
+                polished = smart_polish(text)
+                if polished:
+                    text = polished
+            except Exception as e:
+                print(f"[dictation] Polish pass skipped: {e}", flush=True)
+
             if type_text(text):
                 # Falling chime + indicator finish
                 VoiceUI.stop(text)
