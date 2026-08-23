@@ -1,0 +1,14 @@
+[Unit]
+Description=Gemma-Translator Architecture On-Device Voice Assistant
+After=graphical-session.target sound.target
+
+[Service]
+Type=simple
+ExecStart=/home/tictac/Desktop/Projects/FunOS/venv/bin/python3 /home/tictac/Desktop/Projects/FunOS/gemma_agent.py
+WorkingDirectory=/home/tictac/Desktop/Projects/FunOS
+Restart=always
+RestartSec=5
+Environment=DISPLAY=:0
+
+[Install]
+WantedBy=default.target

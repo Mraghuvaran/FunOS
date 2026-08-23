@@ -1,0 +1,15 @@
+[Unit]
+Description=FunOS Dictation daemon (speech-to-text anywhere)
+After=graphical-session.target sound.target
+
+[Service]
+Type=simple
+ExecStart=/home/tictac/Desktop/Projects/FunOS/venv/bin/python3 /home/tictac/Desktop/Projects/FunOS/dictationd.py
+WorkingDirectory=/home/tictac/Desktop/Projects/FunOS
+Restart=always
+RestartSec=5
+Environment=PULSE_SERVER=unix:/run/user/1000/pulse/native
+Environment=YDOTOOL_SOCKET=/tmp/ydotool.sock
+
+[Install]
+WantedBy=default.target

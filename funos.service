@@ -1,0 +1,26 @@
+# FunOS Voice Assistant Daemon — systemd USER unit
+#
+# Install (as your regular user, no sudo):
+#   cp funos.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now funos
+#
+# Logs / status:
+#   journalctl --user -u funos -f
+#   systemctl --user status funos
+
+[Unit]
+Description=FunOS Voice Assistant Daemon
+After=pipewire.service graphical-session.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/tictac/Desktop/Projects/FunOS
+Environment=PULSE_SERVER=unix:/run/user/1000/pulse/native
+Environment=FUNOS_PORT=8081
+ExecStart=/home/tictac/Desktop/Projects/FunOS/venv/bin/python3 /home/tictac/Desktop/Projects/FunOS/server.py
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

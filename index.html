@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FunOS Assistant</title>
+<style>
+  :root {
+    --bg: #0a0e17;
+    --bg-soft: #10162a;
+    --panel: #121933;
+    --panel-2: #161f3f;
+    --border: rgba(129, 140, 248, 0.18);
+    --text: #e7eaf6;
+    --muted: #8b93b8;
+    --accent: #6366f1;
+    --accent-2: #a855f7;
+    --ok: #34d399;
+    --bad: #f87171;
+    --warn: #fbbf24;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+    background:
+      radial-gradient(1100px 500px at 12% -10%, rgba(99,102,241,.16), transparent 60%),
+      radial-gradient(900px 450px at 95% 110%, rgba(168,85,247,.13), transparent 60%),
+      var(--bg);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ---------- header ---------- */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; padding: 14px 22px;
+    background: rgba(10, 14, 23, .82);
+    border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 50;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo {
+    width: 38px; height: 38px; border-radius: 11px;
+    display: grid; place-items: center; font-size: 19px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    box-shadow: 0 4px 22px rgba(99,102,241,.45);
+  }
+  h1 { font-size: 19px; font-weight: 650; letter-spacing: .3px; }
+  .subtitle { font-size: 11px; color: var(--muted); margin-top: 1px; }
+  .header-right { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .status {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12.5px; color: var(--muted);
+    background: var(--panel); border: 1px solid var(--border);
+    padding: 7px 13px; border-radius: 999px;
+  }
+  .dot {
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--warn); flex: none;
+    transition: background .25s, box-shadow .25s;
+  }
+  .dot.ok   { background: var(--ok); box-shadow: 0 0 9px var(--ok); }
+  .dot.bad  { background: var(--bad); box-shadow: 0 0 9px var(--bad); }
+
+  select#modelSelect {
+    background: var(--panel); color: var(--text);
+    border: 1px solid var(--border); border-radius: 999px;
+    padding: 8px 13px; font-size: 12.5px; outline: none; cursor: pointer;
+    max-width: 230px;
+  }
+
+  /* ---------- layout ---------- */
+  .layout {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 270px minmax(0, 1fr) 280px;
+    gap: 16px;
+    padding: 16px 22px 22px;
+    width: 100%;
+    max-width: 1500px;
+    margin: 0 auto;
+    min-height: 0;
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    display: flex; flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .panel h2 {
+    font-size: 12px; text-transform: uppercase; letter-spacing: 1.4px;
+    color: var(--muted); font-weight: 600; margin-bottom: 12px;
+  }
+
+  /* ---------- stats ---------- */
+  .stat-card {
+    background: var(--bg-soft);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 11px 13px;
+    margin-bottom: 10px;
+  }
+  .stat-top { display: flex; justify-content: space-between; align-items: baseline; }
+  .stat-label { font-size: 11.5px; color: var(--muted); letter-spacing: .6px; text-transform: uppercase; }
+  .stat-value { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .stat-sub { font-size: 11px; color: var(--muted); margin-top: 5px; }
+  .meter { height: 7px; background: #1b2440; border-radius: 99px; margin-top: 9px; overflow: hidden; }
+  .meter .fill {
+    height: 100%; width: 0%;
+    border-radius: 99px;
+    transition: width .5s ease;
+  }
+  .fill.cpu   { background: linear-gradient(90deg, #6366f1, #a855f7); }
+  .fill.ram   { background: linear-gradient(90deg, #14b8a6, #34d399); }
+  .fill.disk  { background: linear-gradient(90deg, #f59e0b, #fb7185); }
+  .fill.warn  { background: linear-gradient(90deg, #dc2626, #ef4444) !important; }
+
+  /* ---------- chat ---------- */
+  .chat-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .chat-head h2 { margin-bottom: 0; }
+  button.btn {
+    background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 9px;
+    padding: 7px 14px; font-size: 12.5px; cursor: pointer;
+    transition: background .15s, transform .05s;
+    font-family: inherit;
+  }
+  button.btn:hover { background: #1d2850; }
+  button.btn:active { transform: scale(.97); }
+  button.btn:disabled { opacity: .45; cursor: not-allowed; }
+  button.btn.primary {
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    border-color: transparent; font-weight: 600;
+  }
+  button.btn.primary:hover { filter: brightness(1.12); }
+
+  #chatLog {
+    flex: 1; overflow-y: auto; min-height: 0;
+    display: flex; flex-direction: column; gap: 12px;
+    padding: 6px 4px 12px;
+    scrollbar-width: thin; scrollbar-color: #2a3560 transparent;
+  }
+  .msg { display: flex; }
+  .msg.user { justify-content: flex-end; }
+  .bubble {
+    max-width: 78%;
+    padding: 10px 14px;
+    border-radius: 16px;
+    font-size: 14px; line-height: 1.55;
+    white-space: pre-wrap; word-wrap: break-word;
+    border: 1px solid var(--border);
+  }
+  .msg.user .bubble {
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    border-color: transparent;
+    border-bottom-right-radius: 5px;
+  }
+  .msg.ai .bubble {
+    background: var(--bg-soft);
+    border-bottom-left-radius: 5px;
+  }
+  .msg.error .bubble { background: #2d1520; border-color: rgba(248,113,113,.4); color: #fca5a5; }
+  .bubble .actions { margin-top: 7px; }
+  .icon-btn {
+    background: none; border: none; cursor: pointer;
+    font-size: 15px; line-height: 1;
+    opacity: .65; padding: 3px 6px; border-radius: 7px;
+  }
+  .icon-btn:hover { opacity: 1; background: rgba(255,255,255,.08); }
+  .typing { display: inline-flex; gap: 4px; align-items: center; height: 18px; }
+  .typing i {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--muted);
+    animation: blink 1.2s infinite ease-in-out;
+  }
+  .typing i:nth-child(2) { animation-delay: .18s; }
+  .typing i:nth-child(3) { animation-delay: .36s; }
+  @keyframes blink { 0%,80%,100% { opacity:.25 } 40% { opacity:1 } }
+
+  #chatForm {
+    display: flex; gap: 9px; margin-top: 12px;
+  }
+  #chatInput {
+    flex: 1;
+    background: var(--bg-soft); color: var(--text);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 15px; font-size: 14px; font-family: inherit; outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  #chatInput:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(99,102,241,.18); }
+
+  /* ---------- tasks ---------- */
+  #taskButtons { display: flex; flex-direction: column; gap: 8px; }
+  #taskButtons .btn { display: block; width: 100%; text-align: left; }
+  #console {
+    margin-top: 14px;
+    background: #0b1020; border: 1px solid var(--border); border-radius: 10px;
+    padding: 11px 12px;
+    font-family: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+    font-size: 11.5px; line-height: 1.55;
+    color: #a5f3fc;
+    white-space: pre-wrap; word-break: break-word;
+    overflow-y: auto;
+    flex: 1; min-height: 130px;
+    scrollbar-width: thin; scrollbar-color: #2a3560 transparent;
+  }
+  footer-note { display: none; }
+
+  /* ---------- skills ---------- */
+  .skills-block {
+    background: var(--bg-soft);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 11px 13px;
+    margin-top: 12px;
+  }
+  .skills-head {
+    display: flex; align-items: center; justify-content: space-between;
+    width: 100%; padding: 0; border: none; background: none;
+    color: var(--text); font-family: inherit; font-size: 12px; font-weight: 600;
+    letter-spacing: 1.4px; text-transform: uppercase; cursor: pointer;
+  }
+  .skills-head:hover { color: #fff; }
+  .skills-head .caret { color: var(--muted); transition: transform .18s ease; }
+  .skills-block.open .caret { transform: rotate(90deg); }
+  .skills-chips {
+    display: none; flex-wrap: wrap; gap: 7px; margin-top: 12px;
+    max-height: 240px; overflow-y: auto;
+    scrollbar-width: thin; scrollbar-color: #2a3560 transparent;
+  }
+  .skills-block.open .skills-chips { display: flex; }
+  .chip {
+    background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 999px;
+    padding: 5px 11px; font-size: 11.5px; font-family: inherit;
+    cursor: pointer; transition: border-color .15s, filter .15s;
+  }
+  .chip:hover { border-color: var(--accent); filter: brightness(1.15); }
+  .skill-badge {
+    display: inline-flex; align-items: center;
+    font-size: 11px; font-weight: 650; letter-spacing: .3px;
+    color: #c7d2fe;
+    background: rgba(99,102,241,.14);
+    border: 1px solid var(--border);
+    border-radius: 999px; padding: 3px 10px;
+  }
+  .msg.ai.has-skill { flex-direction: column; align-items: flex-start; gap: 5px; }
+
+  /* ---------- right panel tabs ---------- */
+  .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+  .tabs .btn { flex: 1; text-align: center; opacity: .7; }
+  .tabs .btn.active { opacity: 1; border-color: var(--accent); background: #1d2850; }
+  .hidden { display: none !important; }
+  #skillList {
+    overflow-y: auto; max-height: 320px;
+    scrollbar-width: thin; scrollbar-color: #2a3560 transparent;
+  }
+  .skill-item {
+    background: var(--bg-soft); border: 1px solid var(--border);
+    border-radius: 11px; padding: 9px 12px; margin-bottom: 8px;
+  }
+  .skill-item .s-name { font-size: 12.5px; font-weight: 650; }
+  .skill-item .s-desc {
+    font-size: 11px; color: var(--muted);
+    margin-top: 3px; line-height: 1.45; white-space: pre-wrap;
+  }
+
+
+  /* ---------- responsive ---------- */
+  @media (max-width: 1080px) {
+    .layout {
+      grid-template-columns: 1fr;
+      grid-auto-rows: min-content;
+    }
+    .chat-panel { order: -1; min-height: 72vh; }
+    .stats-panel { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .stats-panel h2, .stat-card { margin: 0; }
+    .stats-panel h2 { grid-column: 1 / -1; }
+    .skills-block { grid-column: 1 / -1; margin-top: 2px; }
+    #console { min-height: 90px; max-height: 220px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="logo">◈</div>
+    <div>
+      <h1>FunOS Assistant</h1>
+      <div class="subtitle">fully offline · local LLM · local TTS</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <select id="modelSelect" title="Ollama model">
+      <option value="">loading…</option>
+    </select>
+    <div class="status">
+      <span class="dot" id="statusDot"></span>
+      <span id="statusText">connecting…</span>
+    </div>
+  </div>
+</header>
+
+<main class="layout">
+
+  <!-- left: live system stats -->
+  <aside class="panel stats-panel">
+    <h2>System Stats</h2>
+    <div class="stat-card">
+      <div class="stat-top"><span class="stat-label">CPU</span><span class="stat-value" id="valCpu">–</span></div>
+      <div class="meter"><div class="fill cpu" id="barCpu"></div></div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-top"><span class="stat-label">Memory</span><span class="stat-value" id="valRam">–</span></div>
+      <div class="meter"><div class="fill ram" id="barRam"></div></div>
+      <div class="stat-sub" id="subRam">&nbsp;</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-top"><span class="stat-label">Disk (/)</span><span class="stat-value" id="valDisk">–</span></div>
+      <div class="meter"><div class="fill disk" id="barDisk"></div></div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-top"><span class="stat-label">Uptime</span><span class="stat-value" id="valUp">–</span></div>
+      <div class="stat-sub" id="subLoad">&nbsp;</div>
+    </div>
+    <div class="skills-block" id="skillsBlock">
+      <button class="skills-head" id="skillsHead" type="button" aria-expanded="false">
+        <span>🧩 Skills (<span id="skillsCount">0</span>)</span>
+        <span class="caret">▸</span>
+      </button>
+      <div class="skills-chips" id="skillsChips"></div>
+    </div>
+  </aside>
+
+  <!-- center: chat -->
+  <section class="panel chat-panel">
+    <div class="chat-head">
+      <h2>Chat</h2>
+      <button class="btn" id="clearBtn" type="button">Clear chat</button>
+    </div>
+    <div id="chatLog" aria-live="polite"></div>
+    <form id="chatForm" autocomplete="off">
+      <input id="chatInput" type="text" placeholder="Ask your offline assistant anything…" />
+      <button class="btn primary" id="sendBtn" type="submit">Send</button>
+    </form>
+  </section>
+
+  <!-- right: quick tasks -->
+  <aside class="panel task-panel">
+    <div class="tabs">
+      <button class="btn active" id="tabTasks" type="button">⚙ Tasks</button>
+      <button class="btn" id="tabSkills" type="button">🧩 Skills</button>
+    </div>
+    <div id="taskButtons"><span class="stat-sub">loading…</span></div>
+    <div id="skillList" class="hidden"><span class="stat-sub">loading…</span></div>
+    <pre id="console">FunOS console ready.</pre>
+  </aside>
+
+</main>
+
+<script>
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+
+/* ---------------- state ---------------- */
+let history = [];            // [{role:"user"|"assistant", content}]
+let busy = false;
+let currentModel = "fast-3b:latest";
+let lastAudio = null;
+let SKILLS = [];             // fetched from /api/skills
+
+/* ---------------- helpers ---------------- */
+async function getJSON(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(url + " -> HTTP " + res.status);
+  return res.json();
+}
+async function postJSON(url, body) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
+  return data;
+}
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function scrollChat() {
+  const log = $("chatLog");
+  log.scrollTop = log.scrollHeight;
+}
+
+/* ---------------- status dot ---------------- */
+async function refreshStatus() {
+  const dot = $("statusDot"), txt = $("statusText");
+  try {
+    const models = await getJSON("/api/models");
+    dot.className = "dot ok";
+    txt.textContent = models.length ? `online · ${models.length} models` : "online · no models";
+  } catch (e) {
+    dot.className = "dot bad";
+    txt.textContent = "backend unreachable";
+  }
+}
+
+/* ---------------- stats ---------------- */
+function setBar(barEl, pct) {
+  barEl.style.width = Math.max(0, Math.min(100, pct)) + "%";
+  barEl.classList.toggle("warn", pct >= 90);
+}
+async function refreshStats() {
+  let s;
+  try {
+    s = await getJSON("/api/stats");
+  } catch (e) {
+    return;
+  }
+  $("valCpu").textContent = s.cpu_percent.toFixed(1) + "%";
+  setBar($("barCpu"), s.cpu_percent);
+
+  $("valRam").textContent = s.mem_percent.toFixed(1) + "%";
+  setBar($("barRam"), s.mem_percent);
+  $("subRam").textContent =
+    s.mem_used_gb.toFixed(1) + " GB used of " + s.mem_total_gb.toFixed(1) + " GB";
+
+  $("valDisk").textContent = s.disk_percent.toFixed(1) + "%";
+  setBar($("barDisk"), s.disk_percent);
+
+  const hrs = s.uptime_hours;
+  const upStr = hrs >= 48
+    ? (hrs / 24).toFixed(1) + " days"
+    : hrs.toFixed(1) + " hours";
+  $("valUp").textContent = upStr;
+  if (Array.isArray(s.load)) {
+    $("subLoad").textContent = "load: " + s.load.join(" · ");
+  }
+}
+
+/* ---------------- models ---------------- */
+async function loadModels() {
+  const sel = $("modelSelect");
+  let names = [];
+  try {
+    names = await getJSON("/api/models");
+  } catch (e) { /* leave placeholder */ }
+  sel.innerHTML = "";
+  if (!names.length) {
+    const o = document.createElement("option");
+    o.value = "";
+    o.textContent = "no models (ollama down?)";
+    sel.appendChild(o);
+    sel.disabled = true;
+    return;
+  }
+  sel.disabled = false;
+  for (const name of names) {
+    const o = document.createElement("option");
+    o.value = name;
+    o.textContent = name;
+    sel.appendChild(o);
+  }
+  currentModel = names.includes("fast-3b:latest") ? "fast-3b:latest" : names[0];
+  sel.value = currentModel;
+  sel.onchange = () => { currentModel = sel.value; };
+}
+
+/* ---------------- chat ---------------- */
+function addBubble(role, text) {
+  const wrap = el("div", "msg " + role);
+  const b = el("div", "bubble", text || "");
+  wrap.appendChild(b);
+  $("chatLog").appendChild(wrap);
+  scrollChat();
+  return { wrap, bubble: b };
+}
+
+function addErrorBubble(text) {
+  const { bubble } = addBubble("error", "");
+  bubble.textContent = "⚠ " + text;
+  scrollChat();
+}
+
+function showSkillBadge(wrap, name) {
+  if (wrap.querySelector(".skill-badge")) return;
+  wrap.classList.add("has-skill");
+  const badge = el("span", "skill-badge", "⚡ " + name);
+  wrap.insertBefore(badge, wrap.querySelector(".bubble"));
+  scrollChat();
+}
+
+function addSpeakButton(bubble, getText) {
+  const actions = el("div", "actions");
+  const btn = el("button", "icon-btn");
+  btn.type = "button";
+  btn.title = "Read aloud (Kokoro TTS)";
+  btn.textContent = "🔊";
+  btn.onclick = () => speak(getText(), btn);
+  actions.appendChild(btn);
+  bubble.appendChild(actions);
+}
+
+async function speak(text, btn) {
+  if (!text.trim()) return;
+  const original = btn.textContent;
+  btn.textContent = "⏳";
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || "TTS failed (HTTP " + res.status + ")");
+    }
+    const blob = await res.blob();
+    if (lastAudio) { lastAudio.pause(); URL.revokeObjectURL(lastAudio.src); }
+    lastAudio = new Audio(URL.createObjectURL(blob));
+    lastAudio.onended = () => { btn.textContent = original; btn.disabled = false; };
+    await lastAudio.play();
+  } catch (e) {
+    btn.textContent = original;
+    btn.disabled = false;
+    addErrorBubble("Speech failed: " + e.message);
+  }
+}
+
+async function sendMessage(userText) {
+  if (busy) return;
+  busy = true;
+  $("sendBtn").disabled = true;
+
+  history.push({ role: "user", content: userText });
+  addBubble("user", userText);
+
+  const { wrap, bubble } = addBubble("ai", "");
+  const typing = el("span", "typing");
+  typing.appendChild(el("i"));
+  typing.appendChild(el("i"));
+  typing.appendChild(el("i"));
+  bubble.appendChild(typing);
+  scrollChat();
+
+  let reply = "";
+  let streamErr = null;
+  try {
+    const res = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: history, model: currentModel }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || "HTTP " + res.status);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (!line) continue;
+        let evt;
+        try { evt = JSON.parse(line); } catch (e) { continue; }
+        if (evt.error) { streamErr = evt.error; continue; }
+        if (evt.skill) { showSkillBadge(wrap, evt.skill); }
+        if (evt.token) {
+          reply += evt.token;
+          typing.remove();
+          bubble.textContent = reply;
+          scrollChat();
+        }
+      }
+    }
+  } catch (e) {
+    streamErr = e.message;
+  }
+
+  typing.remove();
+
+  if (streamErr && !reply) {
+    bubble.parentElement.remove();
+    addErrorBubble(streamErr);
+    history.pop(); // drop the unanswered user turn so retry stays clean
+  } else {
+    bubble.textContent = reply || "(empty response)";
+    history.push({ role: "assistant", content: reply });
+    addSpeakButton(bubble, () => reply);
+    scrollChat();
+  }
+
+  busy = false;
+  $("sendBtn").disabled = false;
+  $("chatInput").focus();
+}
+
+$("chatForm").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const input = $("chatInput");
+  const text = input.value.trim();
+  if (!text || busy) return;
+  input.value = "";
+  sendMessage(text);
+});
+
+$("clearBtn").addEventListener("click", () => {
+  history = [];
+  $("chatLog").innerHTML = "";
+  addBubble(
+    "ai",
+    "Chat cleared. I'm FunOS — running fully offline on this machine. What can I do for you?"
+  );
+});
+
+/* ---------------- quick tasks ---------------- */
+const TASK_LABELS = {
+  uptime: "⏱ Uptime",
+  memory: "🧠 Memory",
+  disk: "💾 Disk",
+  date: "📅 Date & time",
+  system_info: "🐧 System info",
+};
+function consolePrint(text) {
+  const c = $("console");
+  c.textContent += (c.textContent ? "\n\n" : "") + text;
+  c.scrollTop = c.scrollHeight;
+}
+async function runTask(task, btn) {
+  consolePrint("$ " + task);
+  const original = btn.textContent;
+  btn.disabled = true;
+  try {
+    const data = await postJSON("/api/execute", { task });
+    consolePrint(data.output || "(no output)");
+  } catch (e) {
+    consolePrint("error: " + e.message);
+  }
+  btn.textContent = original;
+  btn.disabled = false;
+}
+async function loadTasks() {
+  const holder = $("taskButtons");
+  let names = [];
+  try {
+    const data = await getJSON("/api/tasks");
+    if (data.status === "online") names = data.available_tasks || [];
+  } catch (e) { /* fall through */ }
+  holder.innerHTML = "";
+  if (!names.length) {
+    holder.appendChild(el("span", "stat-sub", "task service unavailable"));
+    return;
+  }
+  for (const name of names) {
+    const btn = el("button", "btn", TASK_LABELS[name] || name);
+    btn.type = "button";
+    btn.onclick = () => runTask(name, btn);
+    holder.appendChild(btn);
+  }
+}
+
+/* ---------------- skills ---------------- */
+function skillTooltip(s) {
+  const parts = [];
+  if (s.description) parts.push(s.description);
+  for (const ex of s.examples || []) parts.push("e.g. " + ex);
+  return parts.join("\n");
+}
+
+async function loadSkills() {
+  try {
+    const data = await getJSON("/api/skills");
+    SKILLS = Array.isArray(data.skills) ? data.skills : [];
+  } catch (e) {
+    SKILLS = [];
+  }
+  const n = SKILLS.length;
+  $("skillsCount").textContent = String(n);
+
+  const chips = $("skillsChips");
+  chips.innerHTML = "";
+  const list = $("skillList");
+  list.innerHTML = "";
+  if (!n) {
+    chips.appendChild(el("span", "stat-sub", "no skills registered"));
+    list.appendChild(el("span", "stat-sub", "no skills registered"));
+    return;
+  }
+  for (const s of SKILLS) {
+    const chip = el("button", "chip", s.name);
+    chip.type = "button";
+    chip.title = skillTooltip(s);
+    chip.onclick = () => {
+      const input = $("chatInput");
+      input.value = (s.examples && s.examples[0]) || "";
+      input.focus();
+    };
+    chips.appendChild(chip);
+
+    const item = el("div", "skill-item");
+    item.appendChild(el("div", "s-name", s.name));
+    item.appendChild(el("div", "s-desc", skillTooltip(s)));
+    item.title = "Click to try: " + ((s.examples && s.examples[0]) || s.name);
+    item.style.cursor = "pointer";
+    item.onclick = chip.onclick;
+    list.appendChild(item);
+  }
+}
+
+function switchTab(which) {
+  const tasksActive = which === "tasks";
+  $("tabTasks").classList.toggle("active", tasksActive);
+  $("tabSkills").classList.toggle("active", !tasksActive);
+  $("taskButtons").classList.toggle("hidden", !tasksActive);
+  $("skillList").classList.toggle("hidden", tasksActive);
+}
+
+$("tabTasks").addEventListener("click", () => switchTab("tasks"));
+$("tabSkills").addEventListener("click", () => switchTab("skills"));
+$("skillsHead").addEventListener("click", () => {
+  const open = $("skillsBlock").classList.toggle("open");
+  $("skillsHead").setAttribute("aria-expanded", open ? "true" : "false");
+});
+
+/* ---------------- boot ---------------- */
+(async function init() {
+  addBubble(
+    "ai",
+    "Hi! I'm FunOS, your fully offline assistant.\nAsk me anything — replies are generated locally by Ollama and can be spoken aloud with the 🔊 button."
+  );
+  refreshStats();
+  refreshStatus();
+  loadModels();
+  loadTasks();
+  loadSkills();
+  setInterval(refreshStats, 5000);
+  setInterval(refreshStatus, 5000);
+})();
+</script>
+</body>
+</html>

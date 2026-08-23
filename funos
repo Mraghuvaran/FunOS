@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# FunOS CLI launcher — offline voice assistant for Ubuntu/GNOME
+set -u
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PY="$DIR/venv/bin/python3"
+PULSE_EXPORT='export PULSE_SERVER=unix:/run/user/1000/pulse/native'
+
+# assistant.py's interactive menu order is: model choice -> voice choice -> mode.
+# It ignores argv, so we pre-answer its prompts on stdin.
+# Model menu (assistant.py MODEL_OPTIONS): 1=fast-1b 2=fast-3b(default) 3=daily-8b
+#   4=gemma4-hip-test 5=smart-moe-a2b 6=smart-moe-a4b
+model_to_choice() {
+    case "$1" in
+        fast-1b*|1) echo 1 ;;
+        fast-3b*|qwen*|2|"") echo 2 ;;
+        daily-8b*|8b|3) echo 3 ;;
+        gemma4*|4) echo 4 ;;
+        smart-moe-a2b*|moe-a2b|5) echo 5 ;;
+        smart-moe-a4b*|moe-a4b|6) echo 6 ;;
+        *) echo 2 ;;  # unknown name -> assistant.py's own default
+    esac
+}
+
+banner() {
+    cat <<'EOF'
+ ███████╗██╗   ██╗███╗   ██╗ ██████╗ ███████╗
+ ██╔════╝██║   ██║████╗  ██║██╔═══██╗██╔════╝
+ █████╗  ██║   ██║██╔██╗ ██║██║   ██║███████╗
+ ██╔══╝  ╚██╗ ██╔╝██║╚██╗██║██║   ██║╚════██║
+ ███████╗ ╚████╔╝ ██║ ╚████║╚██████╔╝███████║
+ ╚══════╝  ╚═══╝  ╚═╝  ╚═══╝ ╚═════╝ ╚══════╝
+        Offline Voice Assistant for Ubuntu/GNOME
+EOF
+}
+
+usage() {
+    banner
+    cat <<'EOF'
+
+Usage: funos <command> [args]
+
+  chat [model]    Push-to-talk voice chat (default model: fast-3b)
+                  models: fast-1b fast-3b daily-8b gemma4 moe-a2b moe-a4b
+  wake [model]    Wake-word mode — say "gemma" to activate
+  web [port]      Web dashboard (default port 8081; Open WebUI owns 8080)
+  dictate         Start dictation client
+  tray            Start tray icon
+  indicator       Flash the on-screen listening pill (demo)
+  doctor          Health-check the installation
+  stop            Kill all FunOS background processes
+  update          git pull + upgrade Python deps (offline-safe)
+  help            Show this help
+
+Examples:
+  ./funos chat daily-8b     # chat with the 8B brain
+  ./funos web 9090          # dashboard on port 9090
+EOF
+}
+
+require_venv() {
+    if [ ! -x "$PY" ]; then
+        echo "Error: venv not found at $DIR/venv — run ./install.sh first." >&2
+        exit 1
+    fi
+}
+
+cmd="${1:-help}"
+case "$cmd" in
+    chat)
+        require_venv
+        shift || true
+        CHOICE="$(model_to_choice "${1:-}")"
+        $PULSE_EXPORT
+        printf '%s\n1\n1\n' "$CHOICE" | "$PY" "$DIR/assistant.py"
+        ;;
+    wake)
+        require_venv
+        shift || true
+        CHOICE="$(model_to_choice "${1:-}")"
+        $PULSE_EXPORT
+        printf '%s\n1\n2\n' "$CHOICE" | "$PY" "$DIR/assistant.py"
+        ;;
+    web)
+        require_venv
+        shift || true
+        FUNOS_PORT="${1:-8081}" $PULSE_EXPORT "$PY" "$DIR/server.py"
+        ;;
+    dictate)
+        require_venv
+        $PULSE_EXPORT exec "$PY" "$DIR/dictate.py"
+        ;;
+    indicator)
+        # On-screen listening pill — demo/test the overlay without voice.
+        SYSTEM_PY="$(command -v python3 || echo /usr/bin/python3)"
+        case "${2:-test}" in
+            start|stop|partial|test) "$SYSTEM_PY" "$DIR/indicator_ctl.py" "$2" "${3:-}" ;;
+            daemon)                 "$SYSTEM_PY" "$DIR/indicator.py" daemon ;;
+            *)                      "$SYSTEM_PY" "$DIR/indicator_ctl.py" test ;;
+        esac
+        ;;
+    tray)
+        require_venv
+        $PULSE_EXPORT exec "$PY" "$DIR/tray.py"
+        ;;
+    doctor)
+        require_venv
+        PASS="PASS"; FAIL="FAIL"
+        pad() { printf "  %-28s %s\n" "$1" "$2"; }
+        banner
+        echo
+        echo "  FunOS Doctor"
+        echo "  ────────────────────────────────────────────"
+
+        # venv
+        [ -x "$PY" ] && pad "venv python" "$PASS ($( $PY --version 2>&1 ))" \
+                        || pad "venv python" "$FAIL"
+
+        # ollama
+        if curl -s -m 3 http://localhost:11434/api/tags >/dev/null 2>&1; then
+            N_TAGS=$(curl -s -m 3 http://localhost:11434/api/tags | grep -o '"name"' | wc -l)
+            pad "ollama reachable" "$PASS ($N_TAGS models tagged)"
+        else
+            pad "ollama reachable" "$FAIL — start it: ollama serve"
+        fi
+
+        # kokoro model files
+        if [ -f "$DIR/kokoro-v1.0.onnx" ] && [ -f "$DIR/voices-v1.0.bin" ]; then
+            pad "kokoro TTS files" "$PASS"
+        else
+            pad "kokoro TTS files" "$FAIL — kokoro-v1.0.onnx / voices-v1.0.bin missing"
+        fi
+
+        # ydotool
+        if command -v ydotool >/dev/null 2>&1; then
+            pad "ydotool" "$PASS"
+        else
+            pad "ydotool" "$FAIL — sudo apt install ydotool (typing automation)"
+        fi
+
+        # pulse socket settable/reachable
+        if [ -S /run/user/1000/pulse/native ]; then
+            PULSE_SERVER=unix:/run/user/1000/pulse/native true
+            pad "PULSE_SERVER socket" "$PASS (unix:/run/user/1000/pulse/native)"
+        else
+            pad "PULSE_SERVER socket" "$FAIL — pulse/pipewire user socket not found"
+        fi
+
+        # mic readable
+        MIC_ERR=$("$PY" - <<'PYEOF' 2>&1
+import sounddevice as sd
+try:
+    devs = sd.query_devices()
+    ins = [d["name"] for d in devs if d["max_input_channels"] > 0]
+    assert ins, "no input devices"
+    print("OK:" + ins[0])
+except Exception as e:
+    print("ERR:" + str(e))
+PYEOF
+)
+        case "$MIC_ERR" in
+            OK:*) pad "microphone (sounddevice)" "$PASS (${MIC_ERR#OK:})" ;;
+            ERR:*) pad "microphone (sounddevice)" "$FAIL (${MIC_ERR#ERR:})" ;;
+            *)     pad "microphone (sounddevice)" "$FAIL (python error)" ;;
+        esac
+
+        echo "  ────────────────────────────────────────────"
+        ;;
+    stop)
+        # Anchored to the interpreter path so shells/tools that merely mention
+        # these filenames aren't killed. Note: systemd units (if enabled) will
+        # respawn their services — use: systemctl --user stop funos ...
+        pkill -f '/python3 +.*/assistant\.py'   2>/dev/null
+        pkill -f '/python3 +.*/server\.py'      2>/dev/null
+        pkill -f '/python3 +.*/dictationd\.py'  2>/dev/null
+        pkill -f '/python3 +.*/indicator\.py'   2>/dev/null
+        echo "FunOS processes stopped."
+        ;;
+    update)
+        cd "$DIR" || exit 1
+        if [ -d .git ]; then
+            git pull || true
+        else
+            echo "Not a git repo — skipping pull."
+        fi
+        for pkg in faster-whisper kokoro-onnx numpy sounddevice requests mem0ai; do
+            ./venv/bin/pip install -q -U "$pkg" || true
+        done
+        echo "Update done."
+        ;;
+    help|--help|-h)
+        usage
+        ;;
+    *)
+        echo "Unknown command: $cmd" >&2
+        usage
+        exit 1
+        ;;
+esac
