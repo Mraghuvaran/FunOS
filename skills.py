@@ -1619,6 +1619,43 @@ def _skill_quote(query_text: str, match) -> str | None:
 
 
 # ---------------------------------------------------------------------------
+# Skill: surprise me / shower thoughts & curious facts
+# ---------------------------------------------------------------------------
+
+_CURIOSITIES = [
+    "Did you know honey never spoils? Archaeologists found 3,000-year-old honey in Egyptian tombs that is still completely edible.",
+    "Fun fact: Octopuses have three hearts, nine brains, and blue blood.",
+    "Shower thought: Your future self is watching you right now through memories.",
+    "Cosmic perspective: There are more trees on Earth than stars in the Milky Way galaxy.",
+    "Tech trivia: The first computer bug was an actual real moth found inside a Harvard Mark II computer in 1947.",
+    "Mind bender: If you shuffle a deck of cards properly, the exact order has almost certainly never existed in human history.",
+    "Did you know? Bananas are curved because they grow towards the sun against gravity.",
+    "Fun fact: Nintendo was founded in 1889 as a handmade playing card company.",
+]
+_last_curiosity_idx = -1
+
+
+@skill(
+    name="surprise_me",
+    patterns=[
+        r"\bsurprise\s+me\b",
+        r"\btell\s+me\s+(?:something\s+)?(?:cool|interesting|fun|curious)\b",
+        r"\b(?:shower\s+thought|random\s+fact)\b",
+    ],
+    description="Fascinating facts, shower thoughts, and cool trivia.",
+    examples=["surprise me", "tell me something interesting", "random fact"],
+)
+def _skill_surprise(query_text: str, match) -> str | None:
+    global _last_curiosity_idx
+    idx = random.randrange(len(_CURIOSITIES))
+    if len(_CURIOSITIES) > 1:
+        while idx == _last_curiosity_idx:
+            idx = random.randrange(len(_CURIOSITIES))
+    _last_curiosity_idx = idx
+    return _CURIOSITIES[idx]
+
+
+# ---------------------------------------------------------------------------
 # CLI tester
 # ---------------------------------------------------------------------------
 
