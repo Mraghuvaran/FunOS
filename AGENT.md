@@ -20,7 +20,7 @@ But adapted for a general-purpose personal assistant (not just translation) runn
 ## 📁 Project Structure
 
 ```
-/home/tictac/Desktop/Projects/FunOS/
+$HOME/FunOS/
 ├── assistant.py          ← MAIN ENTRYPOINT — full voice assistant (v4.0 smart router)
 ├── assistant_oneshot.py  ← Super+G global one-shot voice assistant trigger (chime + VAD + TTS)
 ├── voice_lib.py          ← VAD recording, streaming Kokoro TTS w/ barge-in, wake listener
@@ -60,15 +60,74 @@ But adapted for a general-purpose personal assistant (not just translation) runn
 
 ---
 
-## 🆕 v4.0 — Smart Router Pipeline
+## 🆕 v5.0 — Research Swarm
+
+`research.py` is a multi-agent research engine on the local GPU. The voice
+assistant (`assistant.py`) routes "research … / dig into … / study …"
+utterances (slot 2 in `_handle_text`, after skills) into it; the web dashboard
+exposes `POST /api/research` (NDJSON progress events); the CLI has
+`funos research [--deep] "question"`.
+
+Pipeline: **Planner** (`fast-1b`, JSON angles) → N parallel **Researchers**
+(`smart-moe-a2b` + Wikipedia/DDG-Lite evidence when online) → **Synthesizer**
+(`smart-moe-a2b`) → optional **Critic** (deep mode). All Ollama calls use
+`keep_alive:"60m"` so weights stay hot in VRAM. Model roles are env-overridable
+(`FUNOS_RESEARCH_PLANNER/WORKER/SYNTH/SYNTH_DEEP`).
+
+Benchmarks that drove the roster (warm, STRIX gfx1150):
+| Model | tok/s | Verdict |
+|---|---|---|
+| `fast-1b` | ~42 | planner — fast, precise, zero `<think>` |
+| `smart-moe-a2b` | ~27 | workers + synth — rich accurate long-form |
+| `fast-3b` | ~29 | ❌ template-baked thinking burns budget |
+| `daily-8b`/`gemma4`/`moe-a4b` | 7–13 | ❌ empty content non-stream |
+
+Typical run: ~24 s fast / ~33 s deep, cited Wikipedia sources included.
+
+v5 streaming & persistence additions:
+- **Live report tokens**: `_synthesize` streams via `stream_llm` (think-safe
+  delta diffing) and emits `{"stage":"report","status":"token","text":…}`
+  events — the dashboard's Swarm tab renders the report as it is written
+  (blinking cursor), then swaps in the final sanitized text. Consumer errors
+  (client disconnect → `BrokenPipeError`) propagate and abort generation
+  immediately; transport errors fall back to one blocking `llm_call`.
+- **Report archive**: `research.save_report()` writes markdown to
+  `.research/<timestamp>-<slug>.md` (git-ignored, `FUNOS_RESEARCH_DIR`
+  overridable) with inline `[n]` citations expanded into a linked Sources
+  section. Wired into voice path ("I've saved the full report" is literally
+  true now), CLI (`💾 Saved:` line) and `POST /api/research`
+  (`saved_to` field in the final event).
+- Single-flight guard: concurrent `/api/research` requests get `409`.
+- **Multi-turn follow-ups**: "tell me more / go deeper / expand on angle N"
+  re-synthesizes from the cached last findings (`_LAST`, `run_followup`) — no
+  planner/worker cost, ~10–13 s, streamed like a normal run. Wired into the
+  voice router (slot 2b), `POST /api/research` and the Swarm input; friendly
+  error when nothing has been researched yet. Chained follow-ups allowed.
+- **Concurrency proof**: every run emits per-agent `elapsed_s` plus a
+  `gather` event with wall-vs-serial timing (`gather_s` vs `sum_agent_s`,
+  e.g. 7.5 s vs 12.1 s → workers genuinely run in parallel on Ollama).
+- `funos doctor` verifies the research role models (`fast-1b`, `smart-moe-a2b`).
+
+---
+
+## v4.0 — Smart Router Pipeline
 
 `assistant.py` routes every utterance through `_handle_text()` in priority order:
 
 | # | Layer | Latency | Notes |
 |---|-------|---------|-------|
 | 1 | **Local skills** (`skills.match_and_run`) | ~ms | 31 offline skills: timers/reminders, weather, math (AST-safe), unit conversion, volume/media/brightness/DND/night-light, clipboard, wifi/IP, processes, kill app, dice/jokes/quotes, surprise_me (trivia/shower thoughts), notes, battery, system status… |
-| 2 | **opencode delegation** | seconds–min | Say `opencode <task>` / `open code <task>` for agentic terminal work via OpenCode CLI |
-| 3 | **Ollama LLM + memory** | ~seconds | mem0 recall → LLM.chat (witty personality prompt) → Kokoro neural TTS → mem.save |
+| 2 | **Research swarm** (`research.parse_intent`) | ~24–33 s | "research / investigate / dig into / look into / study" → multi-agent swarm (see v5 section) |
+| 3 | **opencode delegation** | seconds–min | Say `opencode <task>` / `open code <task>` for agentic terminal work via OpenCode CLI (see below) |
+| 4 | **Ollama LLM + memory** | ~seconds | mem0 recall → LLM.chat (natural-assistant prompt, `<think>`-stripped) → Kokoro neural TTS → mem.save |
+
+OpenCode agentic delegation setup (verified working v1.18.21):
+- Binary at `~/.opencode/bin/opencode`; `_run_opencode` runs `opencode run "<task>" -m ollama/<model>` with cwd = project dir.
+- Project-root **`opencode.json`** defines a local `ollama` provider (`@ai-sdk/openai-compatible` → `http://localhost:11434/v1`) — without it opencode resolves "ollama" to the CLOUD provider and fails with ProviderModelNotFoundError.
+- opencode's built-in agent prompt needs ~11k tokens; Ollama serves models at 8k by default. Two derived models fix this:
+  `printf 'FROM smart-moe-a2b:latest\nPARAMETER num_ctx 32768\n' > /tmp/mf && ollama create funos-agent-moe -f /tmp/mf`
+  `printf 'FROM fast-1b:latest\nPARAMETER num_ctx 32768\n' > /tmp/mf && ollama create funos-agent-1b -f /tmp/mf`
+- `_run_opencode` auto-maps the selected brain to its 32k variant; `funos doctor` checks binary + both agent models.
 
 Voice I/O (v4.0):
 - **Mic**: `voice_lib.record_until_silence()` — adaptive energy VAD auto-stop (no more fixed 6s windows); used by push-to-talk AND wake-word command capture.
@@ -84,18 +143,18 @@ Voice I/O (v4.0):
 | Stage | Component | Model | Notes |
 |-------|-----------|-------|-------|
 | **STT** | faster-whisper | `Whisper small` | Offline, auto-uses AMD GPU if ROCm available |
-| **LLM** | Ollama (local) | `fast-3b` (Qwen2 3.1B) | Runs on AMD GPU via ROCm, 48GB VRAM |
+| **LLM** | Ollama (local) | `smart-moe-a2b` (MoE 2B, default) | Runs on AMD GPU via ROCm, 48GB VRAM |
 | **TTS** | kokoro-onnx | `Kokoro-82M` | Neural voice, ONNX runtime, CPU/GPU |
 | **Audio** | sounddevice | PulseAudio/PipeWire | Device: `'pulse'`, env: `PULSE_SERVER` |
 
 ### Available Ollama Models (already downloaded):
 | Model Tag | Type | Size | Best For |
 |-----------|------|------|---------|
-| `fast-1b:latest` | LFM2 1.2B | 1.2GB | Fastest, has thinking mode |
-| `fast-3b:latest` | Qwen2 3.1B | 1.8GB | **Default** — best balance |
-| `daily-8b:latest` | 8B | 5.0GB | High quality reasoning |
+| `smart-moe-a2b:latest` | MoE 2B | 14GB | **Default brain** — best quality, ~27 tok/s, no think-blocks |
+| `fast-1b:latest` | LFM2 1.2B | 1.2GB | Fastest replies (~42 tok/s), research planner |
+| `fast-3b:latest` | Qwen2 3.1B | 1.8GB | ⚠ template-baked thinking — avoid for chat |
+| `daily-8b:latest` | 8B | 5.0GB | Experimental |
 | `gemma4-hip-test:latest` | Gemma 4 | 6.1GB | Google architecture parity |
-| `smart-moe-a2b:latest` | MoE 2B | 14GB | Mixture-of-Experts |
 | `smart-moe-a4b:latest` | MoE 4B | 16GB | Largest, highest quality |
 
 ### Kokoro Voice Options:
@@ -127,7 +186,7 @@ Voice I/O (v4.0):
 
 ### Option 0 — `funos` CLI (easiest):
 ```bash
-cd /home/tictac/Desktop/Projects/FunOS
+cd $HOME/FunOS
 ./funos doctor        # health check: venv, ollama, kokoro, ydotool, pulse, mic
 ./funos chat          # push-to-talk assistant (feeds model/voice/mode prompts automatically)
 ./funos wake [model]  # wake-word mode ("gemma")
@@ -139,7 +198,7 @@ cd /home/tictac/Desktop/Projects/FunOS
 
 ### Option 1 — Interactive (recommended):
 ```bash
-cd /home/tictac/Desktop/Projects/FunOS
+cd $HOME/FunOS
 PULSE_SERVER=unix:/run/user/1000/pulse/native \
   ./venv/bin/python3 assistant.py
 ```

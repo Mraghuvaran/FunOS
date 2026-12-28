@@ -1,30 +1,40 @@
 # FunOS
 
-Fully **offline** Python voice assistant for Ubuntu/GNOME. Everything runs on-device:
+Fully **local** Python voice assistant for Ubuntu/GNOME. All compute runs on-device:
 Whisper STT + VAD, 10+ instant local skills, an Ollama LLM with persistent mem0 memory,
-and Kokoro streaming TTS with barge-in (interrupt it mid-sentence by talking).
+a multi-agent **research swarm**, and Kokoro streaming TTS with barge-in
+(interrupt it mid-sentence by talking). Web evidence (Wikipedia) is optional —
+every feature degrades gracefully when offline.
 
 - Wake word: say **"gemma"**
+- Research anything: say **"research ..."** or **"dig into ..."** — a planner + parallel agents + synthesizer swarm answers with cited sources (~25s)
 - Agentic terminal tasks: prefix a request with **"opencode ..."** to delegate to the OpenCode CLI
-- Web dashboard: `http://localhost:8081` (`8080` is left free for Open WebUI)
+- Web dashboard: `http://localhost:8081`
+
+## Prerequisites
+
+- Ubuntu 22.04+ (GNOME), working microphone & speakers
+- [Ollama](https://ollama.com) installed and running (`ollama serve`) with at least one chat model pulled, e.g.:
+  ```bash
+  ollama pull fast-1b        # fastest brain (planner)
+  ollama pull smart-moe-a2b  # research/knowledge brain
+  ```
+- AMD GPU with ROCm recommended (research runs ~10x faster than CPU); CPU-only works too
+
+`./funos doctor` checks all of this and tells you what's missing.
 
 ## Quick Start
 
 ```bash
-./install.sh          # creates venv, installs deps, registers systemd user unit
-./funos doctor        # verify mic, ollama, model files, ydotool...
+./install.sh          # creates venv, installs Python deps, registers systemd user unit
+./funos doctor        # verify mic, ollama, model files...
 ./funos chat          # push-to-talk voice assistant (press Enter, speak)
-./funos indicator     # demo the on-screen listening pill + chimes
+./funos web           # or use the browser dashboard instead
 ```
 
-> **Voice Shortcuts:**
-> - <kbd>Super</kbd> + <kbd>D</kbd>: **Dictation** — types transcribed speech directly into whatever app is focused.
-> - <kbd>Super</kbd> + <kbd>G</kbd>: **Voice Assistant (Gemma)** — one-shot trigger to ask a question, execute skills, or chat aloud.
-> 
-> Both triggers show a small floating **listening pill** near your cursor with rising/falling chimes and live captions. Position follows the mouse; set `FUNOS_INDICATOR_POS` to `center` or `top` to change it.
-
-> Port note: the web dashboard defaults to **8081** because Open WebUI occupies 8080.
-> Override with `./funos web <port>` or the `FUNOS_PORT` env var.
+> **Voice Shortcuts:** <kbd>Super</kbd>+<kbd>D</kbd> dictation and <kbd>Super</kbd>+<kbd>G</kbd> assistant are
+> *not* auto-registered by the installer yet — see `indicator.py` docs to bind them manually
+> (GNOME Settings → Keyboard → Custom Shortcuts).
 
 ## CLI
 
@@ -33,6 +43,7 @@ and Kokoro streaming TTS with barge-in (interrupt it mid-sentence by talking).
 | `funos chat [model]` | Push-to-talk voice chat (models: `fast-1b`, `fast-3b`, `daily-8b`, `gemma4`, `moe-a2b`, `moe-a4b`) |
 | `funos wake [model]` | Wake-word mode — say "gemma" anytime |
 | `funos web [port]` | Web dashboard on `:8081` by default |
+| `funos research [--deep] "question"` | Multi-agent research swarm (planner → parallel researchers → synthesizer) |
 | `funos dictate` | Start dictation client |
 | `funos tray` | Start tray icon |
 | `funos doctor` | Health-check: venv, ollama, Kokoro files, ydotool, Pulse socket, mic |
@@ -41,22 +52,45 @@ and Kokoro streaming TTS with barge-in (interrupt it mid-sentence by talking).
 | `funos update` | `git pull` + upgrade Python deps (offline-safe) |
 | `funos help` | Usage text |
 
+## Research Swarm (v5)
+
+Ask the assistant to **research** anything and a multi-agent swarm takes over:
+
+```
+🧭 Planner (fast-1b)      splits the question into 3 research angles
+🔍 Agents 1-3 (moe-a2b)   answer angles in parallel on the GPU, gathering
+                          Wikipedia/DDG evidence when online
+🧠 Synthesizer (moe-a2b)  merges findings into one cited report
+🕵️ Critic (--deep)        extra rigor pass for "deeply / in depth" asks
+```
+
+- Voice: *"research quantum computing breakthroughs"* or *"deeply investigate black holes"*
+- Web dashboard: **🔬 Swarm** tab — live agent pipeline, the report streams in
+  as it is written, 🔊 read-aloud, cancel mid-run
+- CLI: `./funos research "how do solar panels work" --deep`
+- HTTP: `POST /api/research {"question": "...", "deep": false}` → NDJSON progress events
+- Every finished report is archived as markdown (with linked sources) in `.research/`
+- Follow-ups: after any report say **"tell me more"**, **"go deeper"** or
+  **"expand on angle 2"** — the swarm expands its cached findings (~10s)
+- Models are env-overridable: `FUNOS_RESEARCH_PLANNER/WORKER/SYNTH/SYNTH_DEEP`
+
 ## Architecture
 
 ```
  ┌─────┐    ┌──────┐    ┌───────────────────┐    ┌──────────┐    ┌─────────┐
  │ Mic │───▶│ VAD  │───▶│ Skills (instant)  │───▶│  Reply   │───▶│ Speaker │
  └─────┘    │ auto │    ├───────────────────┤    │ router   │    └────▲────┘
-            │ stop │    │ "opencode <task>" │    └────┬─────┘         │
+            │ stop │    │ Research swarm    │    └────┬─────┘         │
             └──────┘    ├───────────────────┤         ▼               │
-                        │ Ollama LLM + mem0 │    ┌──────────┐         │
-                        └───────────────────┘    │  Kokoro  │─────────┘
-                                                 │ streaming│  barge-in:
-                                    Whisper STT  │   TTS    │  talk over it
-                                    (faster-whs) └──────────┘  to interrupt
+                        │ "opencode <task>" │    ┌──────────┐         │
+                        ├───────────────────┤    │  Kokoro  │         │
+                        │ Ollama LLM + mem0 │    │ streaming│         │
+                        └───────────────────┘    │   TTS    │  barge-in:
+                                     Whisper STT └──────────┘  talk over it
+                                     (faster-whs)                to interrupt
 ```
 
-Mic → VAD → Skills → opencode | LLM → Kokoro → Speaker
+Mic → VAD → Skills → Research swarm | opencode | LLM → Kokoro → Speaker
 
 ## systemd
 
@@ -74,6 +108,7 @@ journalctl --user -u funos -f           # follow logs
 | File | Purpose |
 |---|---|
 | `assistant.py` | Voice assistant core: STT/LLM/TTS pipeline, push-to-talk & wake modes |
+| `research.py` | Multi-agent research swarm: planner → parallel researchers → synthesizer → critic |
 | `voice_lib.py` | Kokoro streaming TTS + energy-VAD recording (barge-in capable) |
 | `skills.py` | Instant local skills (timers, weather, volume, ...) |
 | `server.py` | WebSocket web dashboard server (`FUNOS_PORT`, default 8080 → we use 8081) |

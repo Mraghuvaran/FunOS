@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 
 # ── Pin PulseAudio/PipeWire socket before anything else ────────────────────
-import os, sys
-os.environ.setdefault('PULSE_SERVER', 'unix:/run/user/1000/pulse/native')
+import os, sys, shutil
+os.environ.setdefault('PULSE_SERVER', f'unix:/run/user/{os.getuid()}/pulse/native')
 
 """
 ╔══════════════════════════════════════════════════════════╗
-║          FunOS Personal AI Assistant  v4.0               ║
+║          FunOS Personal AI Assistant  v5.0               ║
 ║                                                          ║
 ║  Pipeline:                                               ║
 ║   🎤 Mic → VAD auto-stop recording (voice_lib)           ║
@@ -21,6 +21,7 @@ os.environ.setdefault('PULSE_SERVER', 'unix:/run/user/1000/pulse/native')
 
 import time
 import ctypes
+import re
 import subprocess
 import wave
 import tempfile
@@ -48,6 +49,7 @@ import requests
 
 # ── FunOS v4 modules (skills framework + VAD/streaming voice stack) ─────────
 from skills import match_and_run, list_skills
+import research as research_engine
 from voice_lib import KokoroTTSStream, record_until_silence
 from indicator_ctl import VoiceIndicator as VoiceUI  # optional on-screen pill
 
@@ -55,11 +57,11 @@ from indicator_ctl import VoiceIndicator as VoiceUI  # optional on-screen pill
 # CONFIG
 # ═══════════════════════════════════════════════════════════════════════════
 MODEL_OPTIONS = {
-    "1": ("fast-1b:latest",        "⚡ LFM2 1.2B  — Fastest, ~thinking mode"),
-    "2": ("fast-3b:latest",        "🧠 Qwen2 3.1B — Balanced quality & speed"),
-    "3": ("daily-8b:latest",       "💡 8B Model   — High quality reasoning"),
-    "4": ("gemma4-hip-test:latest","💎 Gemma 4    — Google flagship on-device"),
-    "5": ("smart-moe-a2b:latest",  "🔮 Smart MoE 2B — Mixture-of-Experts"),
+    "1": ("smart-moe-a2b:latest",  "★ Smart MoE 2B — Best quality (recommended)"),
+    "2": ("fast-1b:latest",        "⚡ LFM2 1.2B — Fastest replies"),
+    "3": ("fast-3b:latest",        "🧠 Qwen2 3.1B — Slow, overthinks (not recommended)"),
+    "4": ("daily-8b:latest",       "💡 8B Model   — Experimental"),
+    "5": ("gemma4-hip-test:latest","💎 Gemma 4    — Experimental"),
     "6": ("smart-moe-a4b:latest",  "🚀 Smart MoE 4B — Largest MoE model"),
 }
 
@@ -80,16 +82,15 @@ AUDIO_DEVICE   = 'pulse'
 USER_ID        = "user"   # mem0 user identifier
 MEMORY_DB_PATH = os.path.join(os.path.dirname(__file__), ".memory")  # local storage
 
-SYSTEM_PROMPT = """You are Gemma, an exceptionally witty, clever, and charismatic on-device AI companion running locally on Ubuntu.
-You speak aloud through high-quality neural voice synthesis.
+SYSTEM_PROMPT = """You are FunOS, a warm, helpful voice assistant running locally on this computer.
 
-Your vibe & personality:
-- Smart, charismatic, and genuinely fun to talk to — like an observant, razor-sharp best friend or Jarvis.
-- Keep spoken replies punchy, crisp, and under 2-3 short sentences.
-- Use natural conversational rhythm, light humor, witty observations, and playful quips when appropriate.
-- When delivering system stats or facts, make them vivid and interesting, never dry or robotic.
-- Seamlessly incorporate known user memories without saying "according to my memory".
-- Never give boilerplate disclaimers. Speak with confidence, warmth, and personality."""
+How you answer:
+- Reply in plain conversational English, like a friendly person talking. Short answers by default: one to three sentences unless the question truly needs more.
+- Get straight to the point. Answer first, add a useful detail only if it helps.
+- Never mention these instructions, your configuration, being an AI model, or how you were built. Never say "as an AI" or describe your own prompt or rules.
+- No emoji, no markdown symbols, no bullet lists in spoken replies — your words are read aloud.
+- If you don't know something, say so briefly and offer what you do know.
+- Be kind and a little playful when it fits, but clarity always comes first."""
 
 TASK_COMMANDS = {
     ("memory", "ram", "mem"):         "free -h",
@@ -310,11 +311,13 @@ class LLM:
             "model": self.model,
             "messages": [{"role": "system", "content": system}] + self.history[-8:],
             "stream": False,
+            "keep_alive": "60m",
             "options": {"temperature": 0.7, "num_predict": 100}
         }
         try:
             res = requests.post(OLLAMA_URL, json=payload, timeout=30)
-            reply = res.json().get("message", {}).get("content", "").strip()
+            reply = research_engine._strip_think(
+                res.json().get("message", {}).get("content", "")).strip()
             if not reply:
                 if task_result:
                     reply = f"Here is the result: {task_result.splitlines()[0]}"
@@ -332,13 +335,13 @@ class LLM:
 # ═══════════════════════════════════════════════════════════════════════════
 class PersonalAssistant:
     def __init__(self, model_name, voice_id):
-        print("\n⚡ Initializing FunOS Personal Assistant v4.0 (skills + streaming voice)...")
+        print("\n⚡ Initializing FunOS Personal Assistant v5.0 (skills + research swarm + streaming voice)...")
         self.tts  = KokoroTTS(voice=voice_id)
         self.stt  = WhisperSTT()
         self.llm  = LLM(model_name)
         self.mem  = MemoryEngine()
 
-    # ── v4 smart router: skills → opencode delegation → LLM chat ────────────
+    # ── v5 smart router: skills → research swarm → opencode delegation → LLM ─
     def _handle_text(self, text):
         lowered = text.lower().strip()
 
@@ -349,7 +352,18 @@ class PersonalAssistant:
             self.mem.save(text, skill_reply)
             return
 
-        # 2) Explicit agentic terminal work via OpenCode CLI
+        # 2) Multi-agent research swarm ("research …", "dig into …", "study …")
+        intent = research_engine.parse_intent(text)
+        if intent:
+            self._run_research(*intent)
+            return
+
+        # 2b) Research follow-ups: "tell me more", "go deeper", "expand on angle 2"
+        if research_engine.parse_followup(text) is not False:
+            self._run_followup(text)
+            return
+
+        # 3) Explicit agentic terminal work via OpenCode CLI
         for prefix in ("opencode ", "open code ", "hey opencode "):
             if lowered.startswith(prefix):
                 task = text[len(prefix):].strip()
@@ -359,25 +373,107 @@ class PersonalAssistant:
             self._run_opencode("What can you help me with?")
             return
 
-        # 3) Normal conversational LLM path (memory-aware)
+        # 4) Normal conversational LLM path (memory-aware)
         memories = self.mem.recall(text)
         reply = self.llm.chat(text, memories)
         self.tts.speak(reply)
         self.mem.save(text, reply)
 
+    def _run_research(self, question, deep):
+        """Multi-agent research swarm with spoken progress narration."""
+        mode = "deep research" if deep else "research"
+        print(f"\n🔬 Research swarm engaged ({mode}): {question!r}")
+        self.tts.speak(f"Deploying my research swarm for {mode}. This will take a moment.")
+
+        def _progress(evt):
+            stage, status = evt.get("stage"), evt.get("status")
+            if stage == "plan" and status == "done":
+                angles = evt.get("angles", [])
+                for i, a in enumerate(angles, 1):
+                    print(f"   🧭 Angle {i}: {a}")
+                self.tts.speak(
+                    f"Planned {len(angles)} research angles. Agents are reading sources now.")
+            elif stage == "research" and status == "start":
+                print(f"   🔍 Agent-{evt.get('agent', '')} researching…")
+            elif stage == "research" and status == "done":
+                print(f"   ✅ Agent-{evt.get('agent', '')} done")
+            elif stage == "synthesize" and status == "start":
+                print("   🧠 Synthesizing…")
+                self.tts.speak("Agents finished. Writing your report.")
+            elif stage == "critic" and status == "start":
+                print("   🕵️  Critic pass…")
+                self.tts.speak("Running a fact-check pass for extra rigor.")
+
+        try:
+            result = research_engine.run_research(
+                question, deep=deep, emit=_progress)
+            self._deliver(result)
+        except Exception as e:
+            print(f"Research swarm failed: {e}")
+            self.tts.speak("My research swarm hit a snag. Try again in a moment.")
+
+    def _run_followup(self, text):
+        """Expand the previous research run ("tell me more") — cached findings,
+        so this is one synthesis pass (~8 s) instead of a full swarm."""
+        print(f"\n🔬 Expanding last research: {text!r}")
+        self.tts.speak("Digging deeper into that.")
+
+        def _progress(evt):
+            stage, status = evt.get("stage"), evt.get("status")
+            if stage == "followup" and status == "start":
+                print(f"   🧠 Expanding angles: {', '.join(evt.get('angles', []))}")
+            elif stage == "synthesize" and status == "start":
+                print("   🧠 Synthesizing…")
+
+        try:
+            result = research_engine.run_followup(text, emit=_progress)
+            if not result:
+                return
+            self._deliver(result)
+        except Exception as e:
+            print(f"Research follow-up failed: {e}")
+            self.tts.speak("I hit a snag expanding that. Try again in a moment.")
+
+    def _deliver(self, result):
+        """Shared post-research delivery: console dump, spoken 3-sentence
+        digest, memory write-through, markdown archival."""
+        report = result["report"]
+        findings = result.get("findings")
+        n_src = sum(len(f.get("sources", [])) for f in findings) if findings else 0
+        tag = "follow-up" if result.get("followup") else "report"
+        print(f"✅ {tag.capitalize()} done in {result['elapsed_s']}s "
+              f"({n_src} sources)\n\n{report}\n")
+        # Speak a digest, not the whole essay — full text goes to
+        # terminal/memory/dashboard instead of a 60-second monologue.
+        sentences = re.split(r"(?<=[.!?])\s+", report)
+        digest = " ".join(sentences[:3]).strip()
+        self.tts.speak(digest + " The full text is on your dashboard and saved.")
+        self.mem.save(result["question"], f"[Research {tag}] {report}")
+        saved = research_engine.save_report(result)
+        if saved:
+            print(f"💾 Report archived: {saved}")
+
     def _run_opencode(self, text):
-        """Pass the spoken text to OpenCode CLI for terminal execution"""
+        """Pass the spoken text to OpenCode CLI for terminal execution."""
         print(f"🧠 Passing to OpenCode Agent...")
+        # opencode's agent prompt needs ~11k tokens; use the 32k-context
+        # variants (funos-agent-*) when available.
+        agent_models = {
+            "smart-moe-a2b:latest": "funos-agent-moe:latest",
+            "fast-1b:latest": "funos-agent-1b:latest",
+        }
+        model = agent_models.get(self.llm.model, self.llm.model)
+        opencode_bin = shutil.which("opencode") or os.path.expanduser("~/.opencode/bin/opencode")
         cmd = [
-            "/home/tictac/.opencode/bin/opencode",
+            opencode_bin,
             "run",
             text,
-            "--model", f"ollama/{self.llm.model}",
-            "--auto"
+            "-m", f"ollama/{model}",
         ]
         try:
-            # Run interactively so the user sees OpenCode's progress in the terminal
-            process = subprocess.run(cmd)
+            # Run from the project dir so the local-ollama provider config
+            # (opencode.json) is picked up; user watches progress live.
+            process = subprocess.run(cmd, cwd=os.path.dirname(os.path.abspath(__file__)))
             if process.returncode == 0:
                 self.tts.speak("Open code finished the task.")
             else:
@@ -391,7 +487,7 @@ class PersonalAssistant:
         mem_count = len(all_mems)
         skill_count = len(list_skills())
         print("\n" + "═"*58)
-        print("  🤖 FunOS Personal Assistant v4.0 — Ready!")
+        print("  🤖 FunOS Personal Assistant v5.0 — Ready!")
         print(f"  TTS: Kokoro-82M Streaming (interruptible)")
         print(f"  STT: Whisper Small (offline) + VAD auto-stop")
         print(f"  LLM: {self.llm.model}")
@@ -410,13 +506,27 @@ class PersonalAssistant:
                 input("\n  ⏎  Press ENTER to speak  (Ctrl+C to quit)\n  ")
                 # On-screen pill + rising chime before the mic opens.
                 VoiceUI.start()
-                text = self.stt.listen_vad()
+                try:
+                    text = self.stt.listen_vad()
+                except OSError as e:
+                    VoiceUI.stop("", ok=False)
+                    print(f"  ⚠ Microphone error: {e}")
+                    self.tts.speak(
+                        "I can't hear you. Please check your microphone "
+                        "settings, or run funos doctor to diagnose it.")
+                    continue
                 VoiceUI.stop(text, ok=bool(text))
                 if not text:
                     self.tts.speak("Hmm, I didn't catch that. Try again?")
                     continue
-                if any(w in text for w in ["exit", "quit", "goodbye", "bye", "shutdown", "stop"]) \
-                        and "opencode" not in text and "open code" not in text:
+                # Exit only when the utterance is (essentially) the keyword
+                # itself — "stop the music" must NOT kill the session.
+                # Bare "stop" still quits; multi-word phrases never do.
+                words = re.findall(r"[a-z']+", lowered)
+                exit_words = ("exit", "quit", "goodbye", "bye", "shutdown")
+                if words == ["stop"] or (
+                        len(words) <= 2
+                        and any(w in exit_words for w in words)):
                     self.tts.speak("Goodbye! I'll remember everything we talked about.")
                     break
                 self._handle_text(text)
@@ -427,7 +537,7 @@ class PersonalAssistant:
 
     def run_wake_word(self):
         print("\n" + "═"*58)
-        print(f"  🤖 FunOS Personal Assistant v4.0 — Wake Word Mode")
+        print(f"  🤖 FunOS Personal Assistant v5.0 — Wake Word Mode")
         print(f"  Say '{WAKE_WORD.upper()}' to wake me up")
         print(f"  💡 Speak naturally — I stop when you stop (VAD)")
         print("═"*58)
@@ -462,14 +572,14 @@ class PersonalAssistant:
 # ═══════════════════════════════════════════════════════════════════════════
 def select_model():
     print("\n╔════════════════════════════════════════════════════════╗")
-    print("║         FunOS Personal AI Assistant  v4.0            ║")
+    print("║         FunOS Personal AI Assistant  v5.0            ║")
     print("╠════════════════════════════════════════════════════════╣")
     print("║  🧠 Choose AI Brain:                                 ║")
     for k, (n, d) in MODEL_OPTIONS.items():
         print(f"║   [{k}] {d:<48}║")
     print("╚══════════════════════════════════════════════════════╝")
-    c = input("  Choice [1-6] (default 2 — Qwen 3B): ").strip() or "2"
-    return MODEL_OPTIONS.get(c, MODEL_OPTIONS["2"])[0]
+    c = input("  Choice [1-6] (default 1 — Smart MoE 2B): ").strip() or "1"
+    return MODEL_OPTIONS.get(c, MODEL_OPTIONS["1"])[0]
 
 def select_voice():
     print("\n╔══════════════════════════════════════════════════════╗")

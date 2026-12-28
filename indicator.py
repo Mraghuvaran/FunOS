@@ -34,6 +34,7 @@ Manual usage:
     python3 indicator.py test              # 2.5s self-demo (pill + chimes)
 """
 
+import glob
 import json
 import math
 import os
@@ -53,6 +54,22 @@ warnings.filterwarnings("ignore", category=DeprecationWarning)
 # ── Must be set before GTK introspection loads ──────────────────────────────
 os.environ.setdefault("DISPLAY", ":0")          # XWayland display
 os.environ["GDK_BACKEND"] = "x11"                # force X11 (stable overlay)
+
+# The dictation daemon runs under systemd --user, which does NOT inherit the
+# graphical session's XAUTHORITY. On Wayland, XWayland (:0) requires its
+# per-session cookie, so GTK would otherwise fail with
+# "Authorization required, but no authorization protocol specified".
+if not os.environ.get("XAUTHORITY"):
+    _candidates = [
+        os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid()),
+                     ".mutter-Xwaylandauth.*"),
+        os.path.expanduser("~/.Xauthority"),
+    ]
+    for _pat in _candidates:
+        _hits = sorted(glob.glob(_pat))
+        if _hits:
+            os.environ["XAUTHORITY"] = _hits[0]
+            break
 
 RUNTIME_DIR = os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000")
 PID_FILE = os.path.join(RUNTIME_DIR, "funos-indicator.pid")

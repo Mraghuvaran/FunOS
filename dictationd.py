@@ -212,19 +212,12 @@ def dictate():
             print(f"[dictation] Moonshine failed ({msg});", flush=True)
             audio_buf = getattr(e, "audio", None)
 
-            if "No model loaded" in msg and _reload_moonshine_model():
-                # One clean retry now that the model is back. Keep whichever
-                # capture actually contains speech.
-                try:
-                    t2, a2 = moonshine.transcribe_mic(
-                        device=AUDIO_DEVICE, on_state=_on_partial,
-                        collect_audio=True, on_level=_on_level)
-                    if t2:
-                        text = t2
-                    if audio_buf is None:
-                        audio_buf = a2
-                except Exception:
-                    pass  # fall through with the first capture
+            if "No model loaded" in msg:
+                # Reload Moonshine in the background for the NEXT press instead
+                # of blocking this dictation on a ~50s model load. The captured
+                # audio is re-transcribed locally below (Whisper) right away.
+                threading.Thread(target=_reload_moonshine_model,
+                                 daemon=True).start()
 
         if not text and audio_buf is not None and \
                 float(np.max(np.abs(audio_buf))) >= 0.01:

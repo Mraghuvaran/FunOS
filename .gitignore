@@ -4,3 +4,9 @@ venv/
 __pycache__/
 *.pyc
 .memory/
+.research/
+audio-backup-*/
+opencode.json
+.env
+.env.*
+!.env.example

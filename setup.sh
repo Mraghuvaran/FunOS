@@ -8,7 +8,8 @@ pip3 install --user SpeechRecognition pyttsx3 pyaudio requests
 
 echo "=== Setting up Systemd Auto-Start Service ==="
 mkdir -p ~/.config/systemd/user/
-cp /home/tictac/Desktop/Projects/FunOS/funos-agent.service ~/.config/systemd/user/
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cp "$SCRIPT_DIR/funos-agent.service" ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable funos-agent
 systemctl --user restart funos-agent

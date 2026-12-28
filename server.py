@@ -3,6 +3,7 @@
 Endpoints:
   GET  /              -> index.html (+ static files from project dir)
   POST /api/chat      -> local skill first, else Ollama; chunked {"token": ...} lines
+  POST /api/research  -> multi-agent research swarm; NDJSON progress events + report
   GET  /api/stats     -> system stats read straight from /proc (no subprocess)
   GET  /api/models    -> installed ollama model names ([] if ollama is down)
   GET  /api/skills    -> local skill registry {count, skills:[{name,description,examples}]}
@@ -19,6 +20,7 @@ import os
 import re
 import shutil
 import skills
+import research as research_engine
 import subprocess
 import threading
 import time
@@ -32,7 +34,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(os.environ.get("FUNOS_PORT", "8080"))
 PROJECT_DIR = os.path.dirname(os.path.abspath(__file__))
 OLLAMA_URL = "http://localhost:11434"
-DEFAULT_MODEL = "fast-3b:latest"
+DEFAULT_MODEL = "smart-moe-a2b:latest"
 MAX_BODY_BYTES = 10 * 1024 * 1024
 
 SYSTEM_PROMPT = (
@@ -42,6 +44,10 @@ SYSTEM_PROMPT = (
 )
 
 _THINK_OPEN = "<think>"
+
+# Only one research swarm at a time — parallel swarms would thrash VRAM
+# (2 planners + up to 10 workers competing with the chat model).
+_RESEARCH_LOCK = threading.Semaphore()
 _THINK_CLOSE = "</think>"
 _TAG_HOLD_BACK = len(_THINK_CLOSE) - 1
 
@@ -308,7 +314,10 @@ class AssistantHandler(SimpleHTTPRequestHandler):
         self.end_headers()
 
     def _write_chunk(self, data: bytes):
-        self.wfile.write(f"{len(data):X}\r\n".encode("ascii") + data + b"\r\n")
+        # NDJSON framing: every event gets a trailing newline so stream
+        # consumers can split reliably regardless of TCP coalescing.
+        framed = data + b"\n"
+        self.wfile.write(f"{len(framed):X}\r\n".encode("ascii") + framed + b"\r\n")
         self.wfile.flush()
 
     def _end_chunked(self):
@@ -348,6 +357,8 @@ class AssistantHandler(SimpleHTTPRequestHandler):
             path = self.path.split("?", 1)[0]
             if path == "/api/chat":
                 self.handle_chat()
+            elif path == "/api/research":
+                self.handle_research()
             elif path == "/api/tts":
                 self.handle_tts()
             elif path == "/api/execute":
@@ -425,6 +436,7 @@ class AssistantHandler(SimpleHTTPRequestHandler):
             "model": model,
             "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + cleaned,
             "stream": True,
+            "keep_alive": "60m",
         }
         request = urllib.request.Request(
             f"{OLLAMA_URL}/api/chat",
@@ -443,7 +455,9 @@ class AssistantHandler(SimpleHTTPRequestHandler):
             return
         except urllib.error.URLError as exc:
             self._send_json(
-                {"error": f"ollama unreachable: {exc.reason}"}, code=502
+                {"error": "Can't reach the AI brain. Is Ollama running? "
+                          f"Start it with: ollama serve ({exc.reason})"},
+                code=502,
             )
             return
 
@@ -482,6 +496,97 @@ class AssistantHandler(SimpleHTTPRequestHandler):
             try:
                 err = json.dumps({"token": "", "error": str(exc)})
                 self._write_chunk(err.encode("utf-8"))
+                self._end_chunked()
+            except Exception:
+                self.close_connection = True
+
+    def handle_research(self):
+        """Multi-agent research swarm. Body: {question, deep?, n_angles?}.
+        Streams NDJSON: research events, then {"done": true, ...result}."""
+        try:
+            body = self._read_json_body()
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json({"error": f"bad request: {exc}"}, code=400)
+            return
+
+        question = str(body.get("question", "")).strip()
+        if not question:
+            self._send_json({"error": "'question' is required"}, code=400)
+            return
+        deep = bool(body.get("deep", False))
+        try:
+            n_angles = max(1, min(5, int(body.get("n_angles", 3))))
+        except (TypeError, ValueError):
+            n_angles = 3
+        # strip trigger verbs if the raw utterance was pasted in
+        intent = research_engine.parse_intent(question)
+        if intent:
+            question, deep = intent[0], deep or intent[1]
+
+        if not _RESEARCH_LOCK.acquire(blocking=False):
+            self._send_json(
+                {"error": "A research swarm is already running. "
+                          "Wait for it to finish or cancel it first."},
+                code=409,
+            )
+            return
+        try:
+            self._research_locked(deep, n_angles, question)
+        finally:
+            _RESEARCH_LOCK.release()
+
+    def _research_locked(self, deep, n_angles, question):
+        self._start_chunked()
+
+        def _emit(evt):
+            try:
+                self._write_chunk(json.dumps(evt).encode("utf-8"))
+            except (BrokenPipeError, ConnectionResetError):
+                raise
+            except Exception:
+                pass
+
+        try:
+            # "tell me more" / "go deeper" → expand the cached last result
+            if research_engine.parse_followup(question) is not False:
+                self._followup_locked(question, _emit)
+                return
+            result = research_engine.run_research(
+                question, n_angles=n_angles, deep=deep, emit=_emit)
+            result["saved_to"] = research_engine.save_report(result)
+            result["done"] = True
+            self._write_chunk(json.dumps(result).encode("utf-8"))
+            self._end_chunked()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except Exception as exc:
+            try:
+                self._write_chunk(
+                    json.dumps({"done": True, "error": str(exc)}).encode("utf-8"))
+                self._end_chunked()
+            except Exception:
+                self.close_connection = True
+
+    def _followup_locked(self, question, _emit):
+        """Stream an expansion of the cached last research result."""
+        if not research_engine._LAST:
+            self._write_chunk(json.dumps({
+                "error": "Nothing to expand yet — run a research question "
+                         "first.", "done": True}).encode("utf-8"))
+            self._end_chunked()
+            return
+        try:
+            result = research_engine.run_followup(question, emit=_emit)
+            result["saved_to"] = research_engine.save_report(result)
+            result["done"] = True
+            self._write_chunk(json.dumps(result).encode("utf-8"))
+            self._end_chunked()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except Exception as exc:
+            try:
+                self._write_chunk(
+                    json.dumps({"done": True, "error": str(exc)}).encode("utf-8"))
                 self._end_chunked()
             except Exception:
                 self.close_connection = True

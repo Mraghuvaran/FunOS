@@ -15,10 +15,10 @@ After=pipewire.service graphical-session.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/tictac/Desktop/Projects/FunOS
-Environment=PULSE_SERVER=unix:/run/user/1000/pulse/native
+WorkingDirectory=%h/FunOS
+Environment=PULSE_SERVER=unix:%t/pulse/native
 Environment=FUNOS_PORT=8081
-ExecStart=/home/tictac/Desktop/Projects/FunOS/venv/bin/python3 /home/tictac/Desktop/Projects/FunOS/server.py
+ExecStart=%h/FunOS/venv/bin/python3 %h/FunOS/server.py
 Restart=on-failure
 RestartSec=5
 

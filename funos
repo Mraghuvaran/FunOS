@@ -8,17 +8,17 @@ PULSE_EXPORT='export PULSE_SERVER=unix:/run/user/1000/pulse/native'
 
 # assistant.py's interactive menu order is: model choice -> voice choice -> mode.
 # It ignores argv, so we pre-answer its prompts on stdin.
-# Model menu (assistant.py MODEL_OPTIONS): 1=fast-1b 2=fast-3b(default) 3=daily-8b
-#   4=gemma4-hip-test 5=smart-moe-a2b 6=smart-moe-a4b
+# Model menu (assistant.py MODEL_OPTIONS): 1=smart-moe-a2b(default ★)
+#   2=fast-1b 3=fast-3b 4=daily-8b 5=gemma4-hip-test 6=smart-moe-a4b
 model_to_choice() {
     case "$1" in
-        fast-1b*|1) echo 1 ;;
-        fast-3b*|qwen*|2|"") echo 2 ;;
-        daily-8b*|8b|3) echo 3 ;;
-        gemma4*|4) echo 4 ;;
-        smart-moe-a2b*|moe-a2b|5) echo 5 ;;
+        smart-moe-a2b*|moe-a2b|5|1|"") echo 1 ;;
+        fast-1b*|2) echo 2 ;;
+        fast-3b*|qwen*|3) echo 3 ;;
+        daily-8b*|8b|4) echo 4 ;;
+        gemma4*|5) echo 5 ;;
         smart-moe-a4b*|moe-a4b|6) echo 6 ;;
-        *) echo 2 ;;  # unknown name -> assistant.py's own default
+        *) echo 1 ;;  # unknown name -> assistant.py's own default
     esac
 }
 
@@ -44,6 +44,7 @@ Usage: funos <command> [args]
                   models: fast-1b fast-3b daily-8b gemma4 moe-a2b moe-a4b
   wake [model]    Wake-word mode — say "gemma" to activate
   web [port]      Web dashboard (default port 8081; Open WebUI owns 8080)
+  research <q>    Multi-agent research swarm (add --deep for critic pass)
   dictate         Start dictation client
   tray            Start tray icon
   indicator       Flash the on-screen listening pill (demo)
@@ -55,6 +56,7 @@ Usage: funos <command> [args]
 Examples:
   ./funos chat daily-8b     # chat with the 8B brain
   ./funos web 9090          # dashboard on port 9090
+  ./funos research "how do solar panels work" --deep
 EOF
 }
 
@@ -85,6 +87,17 @@ case "$cmd" in
         require_venv
         shift || true
         FUNOS_PORT="${1:-8081}" $PULSE_EXPORT "$PY" "$DIR/server.py"
+        ;;
+    research)
+        require_venv
+        shift || true
+        DEEP_FLAG=""
+        if [ "${1:-}" = "--deep" ]; then DEEP_FLAG="--deep"; shift || true; fi
+        if [ $# -eq 0 ]; then
+            echo "Usage: funos research [--deep] \"question\"" >&2
+            exit 1
+        fi
+        exec "$PY" "$DIR/research.py" $DEEP_FLAG "$*"
         ;;
     dictate)
         require_venv
@@ -121,6 +134,35 @@ case "$cmd" in
         if curl -s -m 3 http://localhost:11434/api/tags >/dev/null 2>&1; then
             N_TAGS=$(curl -s -m 3 http://localhost:11434/api/tags | grep -o '"name"' | wc -l)
             pad "ollama reachable" "$PASS ($N_TAGS models tagged)"
+            # research swarm needs its two role models by name
+            TAGS=$(curl -s -m 5 http://localhost:11434/api/tags)
+            MISSING=""
+            for m in fast-1b smart-moe-a2b; do
+                echo "$TAGS" | grep -q "\"$m" || MISSING="$MISSING $m"
+            done
+            if [ -z "$MISSING" ]; then
+                pad "research models" "$PASS (fast-1b, smart-moe-a2b)"
+            else
+                pad "research models" "$FAIL — pull them:$MISSING (ollama pull <name>)"
+            fi
+
+            # opencode agentic delegation (router slot 3)
+            OC_BIN="$HOME/.opencode/bin/opencode"
+            if [ -x "$OC_BIN" ]; then
+                OC_MISSING=""
+                for m in funos-agent-moe funos-agent-1b; do
+                    echo "$TAGS" | grep -q "\"$m" || OC_MISSING="$OC_MISSING $m"
+                done
+                if [ -z "$OC_MISSING" ]; then
+                    pad "opencode agent" "$PASS ($( $OC_BIN --version 2>/dev/null ))"
+                else
+                    pad "opencode agent" "$WARN — create 32k models:$OC_MISSING"
+                    echo "      fix: printf 'FROM smart-moe-a2b:latest\nPARAMETER num_ctx 32768\n' > /tmp/mf && ollama create funos-agent-moe -f /tmp/mf"
+                    echo "           printf 'FROM fast-1b:latest\nPARAMETER num_ctx 32768\n' > /tmp/mf && ollama create funos-agent-1b -f /tmp/mf"
+                fi
+            else
+                pad "opencode agent" "$WARN — not installed at ~/.opencode/bin/opencode (optional)"
+            fi
         else
             pad "ollama reachable" "$FAIL — start it: ollama serve"
         fi
