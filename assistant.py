@@ -522,6 +522,7 @@ class PersonalAssistant:
                 # Exit only when the utterance is (essentially) the keyword
                 # itself — "stop the music" must NOT kill the session.
                 # Bare "stop" still quits; multi-word phrases never do.
+                lowered = text.lower().strip()
                 words = re.findall(r"[a-z']+", lowered)
                 exit_words = ("exit", "quit", "goodbye", "bye", "shutdown")
                 if words == ["stop"] or (

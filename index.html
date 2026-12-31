@@ -378,6 +378,14 @@
     .skills-block { grid-column: 1 / -1; margin-top: 2px; }
     #console { min-height: 90px; max-height: 220px; }
   }
+/* Respect user reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
 </style>
 </head>
 <body>
@@ -943,6 +951,7 @@ async function runResearch(question, deep) {
 
   switchTab("research");
   $("researchReport").classList.add("hidden");
+  $("researchReport").textContent = "";
   $("researchSources").classList.add("hidden");
   $("researchActions").classList.add("hidden");
   $("researchSources").innerHTML = "";
@@ -1029,6 +1038,7 @@ async function runResearch(question, deep) {
             rep.scrollTop = rep.scrollHeight;
           }
         } else if (evt.done) {
+          if (evt.error) { streamErr = evt.error; }
           result = evt;
         }
       }
