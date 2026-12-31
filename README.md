@@ -121,3 +121,7 @@ journalctl --user -u funos -f           # follow logs
 | `funos` | CLI launcher (chat/wake/web/dictate/tray/doctor/stop/update) |
 | `install.sh` | Idempotent installer |
 | `funos.service` | systemd user unit for the dashboard daemon |
+
+## Support
+
+FunOS is free and open-source. If it helps you, optional donations are welcome via UPI: `raghuvaranchowdary1@ybl`
