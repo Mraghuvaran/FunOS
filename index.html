@@ -618,7 +618,7 @@ async function loadModels() {
     o.textContent = name;
     sel.appendChild(o);
   }
-  currentModel = names.includes("fast-3b:latest") ? "fast-3b:latest" : names[0];
+  currentModel = names.includes("smart-moe-a2b:latest") ? "smart-moe-a2b:latest" : names[0];
   sel.value = currentModel;
   sel.onchange = () => { currentModel = sel.value; };
 }
@@ -916,6 +916,9 @@ function resetPipeline(nWorkers, deep) {
   $("beamCritic").classList.remove("live");
   $("nodeCritic").classList.toggle("hidden", !deep);
   $("beamCritic").classList.toggle("hidden", !deep);
+  renderWorkerRow(nWorkers);
+}
+function renderWorkerRow(nWorkers) {
   const row = $("workerRow");
   row.innerHTML = "";
   for (let i = 1; i <= nWorkers; i++) {
@@ -997,7 +1000,7 @@ async function runResearch(question, deep) {
         if (evt.stage === "plan" && evt.status === "done") {
           setNode("nodePlanner", "done");
           $("beamPlan").classList.add("live");
-          resetPipeline((evt.angles || []).length || 3, deep);
+          renderWorkerRow((evt.angles || []).length || 3);
           researchPrint(`🔍 ${(evt.angles || []).length} agents researching in parallel…`);
           (evt.angles || []).forEach((a, i) => {
             const w = $("worker" + (i + 1));
